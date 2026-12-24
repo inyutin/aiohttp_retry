@@ -126,7 +126,9 @@ class _RequestContext:
                         response.raise_for_status()
                     self._response = response
                     return self._response
-                retry_wait = self._retry_options.get_timeout(attempt=current_attempt, response=response)
+                retry_wait = self._retry_options._get_retry_timeout(  # noqa: SLF001
+                    attempt=current_attempt, response=response
+                )
 
             except Exception as e:
                 if current_attempt >= self._retry_options.attempts:
@@ -137,7 +139,9 @@ class _RequestContext:
                     raise
 
                 debug_message = f"Retrying after exception: {e!r}"
-                retry_wait = self._retry_options.get_timeout(attempt=current_attempt, response=None)
+                retry_wait = self._retry_options._get_retry_timeout(  # noqa: SLF001
+                    attempt=current_attempt, response=None
+                )
 
             self._logger.debug(debug_message)
             await asyncio.sleep(retry_wait)

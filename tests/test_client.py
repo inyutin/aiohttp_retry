@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock, call
 
 import pytest
 from aiohttp import (
@@ -15,14 +16,13 @@ from aiohttp import (
 )
 from yarl import URL
 
-from aiohttp_retry import ExponentialRetry, ListRetry, RetryClient
+from aiohttp_retry import ExponentialRetry, JitterRetry, ListRetry, RetryClient
 from aiohttp_retry.client import RequestParams
+from aiohttp_retry.retry_options import RetryOptionsBase
 from tests.app import App
 
 if TYPE_CHECKING:
     import pytest_aiohttp.plugin
-
-    from aiohttp_retry.retry_options import RetryOptionsBase
 
 
 async def get_retry_client_and_test_app_for_test(
@@ -84,6 +84,77 @@ async def test_internal_error(aiohttp_client: pytest_aiohttp.plugin.AiohttpClien
         assert test_app.counter == 5
 
     await retry_client.close()
+
+
+@pytest.mark.parametrize("raise_for_status", [False, True])
+async def test_exponential_retry_starts_with_configured_delay(
+    aiohttp_client: pytest_aiohttp.plugin.AiohttpClient,
+    monkeypatch: pytest.MonkeyPatch,
+    raise_for_status: bool,
+) -> None:
+    sleep = AsyncMock()
+    monkeypatch.setattr("aiohttp_retry.client.asyncio", SimpleNamespace(sleep=sleep))
+    retry_options = ExponentialRetry(
+        attempts=4, start_timeout=1.0, factor=2.0, max_timeout=3.0, exceptions={ClientResponseError}
+    )
+    retry_client, test_app = await get_retry_client_and_test_app_for_test(
+        aiohttp_client, raise_for_status=raise_for_status, retry_options=retry_options
+    )
+    async with retry_client:
+        if raise_for_status:
+            with pytest.raises(ClientResponseError):
+                await retry_client.get("/internal_error")
+        else:
+            async with retry_client.get("/internal_error") as response:
+                assert response.status == 500
+        assert test_app.counter == 4
+    assert sleep.await_args_list == [call(1.0), call(2.0), call(3.0)]
+
+
+async def test_jitter_retry_starts_with_configured_delay(
+    aiohttp_client: pytest_aiohttp.plugin.AiohttpClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sleep = AsyncMock()
+    monkeypatch.setattr("aiohttp_retry.client.asyncio", SimpleNamespace(sleep=sleep))
+    retry_options = JitterRetry(attempts=3, start_timeout=1.0, random_interval_size=0.0)
+    retry_client, test_app = await get_retry_client_and_test_app_for_test(aiohttp_client, retry_options=retry_options)
+    async with retry_client, retry_client.get("/internal_error") as response:
+        assert response.status == 500
+        assert test_app.counter == 3
+    assert sleep.await_args_list == [call(1.0), call(2.0)]
+
+
+async def test_list_retry_starts_with_first_delay(
+    aiohttp_client: pytest_aiohttp.plugin.AiohttpClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sleep = AsyncMock()
+    monkeypatch.setattr("aiohttp_retry.client.asyncio", SimpleNamespace(sleep=sleep))
+    retry_options = ListRetry(timeouts=[0.1, 0.2, 0.3])
+    retry_client, test_app = await get_retry_client_and_test_app_for_test(aiohttp_client, retry_options=retry_options)
+    async with retry_client, retry_client.get("/internal_error") as response:
+        assert response.status == 500
+        assert test_app.counter == 3
+    assert sleep.await_args_list == [call(0.1), call(0.2)]
+
+
+async def test_custom_retry_still_receives_one_based_attempts(
+    aiohttp_client: pytest_aiohttp.plugin.AiohttpClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sleep = AsyncMock()
+    monkeypatch.setattr("aiohttp_retry.client.asyncio", SimpleNamespace(sleep=sleep))
+
+    class CustomRetry(RetryOptionsBase):
+        def get_timeout(self, *, attempt: int, response: ClientResponse | None = None) -> float:
+            assert response is not None
+            return float(attempt)
+
+    retry_client, test_app = await get_retry_client_and_test_app_for_test(
+        aiohttp_client, retry_options=CustomRetry(attempts=3)
+    )
+    async with retry_client, retry_client.get("/internal_error") as response:
+        assert response.status == 500
+        assert test_app.counter == 3
+    assert sleep.await_args_list == [call(1.0), call(2.0)]
 
 
 async def test_not_found_error(aiohttp_client: pytest_aiohttp.plugin.AiohttpClient) -> None:

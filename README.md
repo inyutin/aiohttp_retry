@@ -177,6 +177,11 @@ You can define your own timeouts logic or use:
 - ```FibonacciRetry``` with backoff that looks like fibonacci sequence
 - ```JitterRetry``` exponential retry with a bit of randomness
 
+The first retry with `ExponentialRetry` waits `start_timeout` (up to `max_timeout`), and `ListRetry`
+uses the first list entry. `JitterRetry` adds its random component to the first exponential delay.
+Custom retry policies derived directly from `RetryOptionsBase` continue to receive one-based attempts
+in `get_timeout`. The built-in exponential and list policies use a zero-based delay index.
+
 **Important**: you can proceed server response as an parameter for calculating next timeout.  
 However this response can be None, server didn't make a response or you have set up ```raise_for_status=True```
 Look here for an example: https://github.com/inyutin/aiohttp_retry/issues/59

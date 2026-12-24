@@ -38,6 +38,10 @@ class RetryOptionsBase:
         self.retry_all_server_errors = retry_all_server_errors
         self.evaluate_response_callback = evaluate_response_callback
 
+    def _get_retry_timeout(self, attempt: int, response: ClientResponse | None = None) -> float:
+        # Keep the client's one-based attempt numbering for custom retry policies.
+        return self.get_timeout(attempt=attempt, response=response)
+
     @abc.abstractmethod
     def get_timeout(self, attempt: int, response: ClientResponse | None = None) -> float:
         raise NotImplementedError
@@ -68,6 +72,10 @@ class ExponentialRetry(RetryOptionsBase):
         self._start_timeout: float = start_timeout
         self._max_timeout: float = max_timeout
         self._factor: float = factor
+
+    def _get_retry_timeout(self, attempt: int, response: ClientResponse | None = None) -> float:
+        # ExponentialRetry.get_timeout (also used by JitterRetry) is zero-based.
+        return self.get_timeout(attempt=attempt - 1, response=response)
 
     def get_timeout(
         self,
@@ -139,6 +147,9 @@ class ListRetry(RetryOptionsBase):
             evaluate_response_callback=evaluate_response_callback,
         )
         self.timeouts = timeouts
+
+    def _get_retry_timeout(self, attempt: int, response: ClientResponse | None = None) -> float:
+        return self.get_timeout(attempt=attempt - 1, response=response)
 
     def get_timeout(
         self,
